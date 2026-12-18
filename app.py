@@ -130,6 +130,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+
 # 3. نظام الحماية بـ Username و Password (من Streamlit Secrets)
 def check_login():
     if "authenticated" not in st.session_state:
@@ -163,8 +164,10 @@ def check_login():
         return False
     return True
 
+
 if not check_login():
     st.stop()
+
 
 # 4. قائمة أسهم البورصة المصرية
 EGX_STOCKS = {
@@ -189,6 +192,7 @@ EGX_STOCKS = {
     "CCAP.CA": "القلعة",
     "ADIB.CA": "مصرف أبوظبي الإسلامي",
 }
+
 
 @st.cache_data(ttl=1800)
 def fetch_data(ticker, period="5y"):
@@ -225,6 +229,7 @@ def fetch_data(ticker, period="5y"):
     # Volume MA20
     df["Vol_MA20"] = df["Volume"].rolling(20).mean()
     return df
+
 
 def evaluate_strategy(df, strategy):
     last = df.iloc[-1]
@@ -275,6 +280,7 @@ def evaluate_strategy(df, strategy):
             signals.append("✅ تحليل سيولة: حجم تداول أعلى من متوسط 20 جلسة")
 
     return score, signals, basis
+
 
 # حفظ السهم المختار في الـ Session State
 if "active_ticker" not in st.session_state:
@@ -377,4 +383,21 @@ if results:
                 "التغير اليومي %",
                 format="%.2f%%",
             ),
-            "السعر (ج.م)": st.column_config.NumberColumn
+            "السعر (ج.م)": st.column_config.NumberColumn(
+                "السعر (ج.م)",
+                format="%.2f",
+            ),
+        },
+        height=380,
+    )
+    if selection and selection.selection and selection.selection.rows:
+        idx = selection.selection.rows[0]
+        picked_symbol = res_df.iloc[idx]["الرمز"] + ".CA"
+        st.session_state["active_ticker"] = picked_symbol
+else:
+    st.warning("تعذر جلب بيانات السوق حالياً.")
+
+# 10. عرض السهم المختار (أسباب الاختيار + شارت 5 سنين + شمعة الإشارة)
+st.markdown("---")
+active_ticker = st.session_state["active_ticker"]
+df = fetch_data(active
