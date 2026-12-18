@@ -15,7 +15,6 @@ st.set_page_config(
 # 2. تصميم CSS عصري احترافي (TradingView Dark Style)
 st.markdown("""
 <style>
-    /* الخلفية العامة والخطوط */
     .stApp {
         background-color: #0b0e14;
         color: #e6edf3;
@@ -25,12 +24,10 @@ st.markdown("""
         padding-bottom: 2rem;
         max-width: 1400px;
     }
-    /* تنسيق القائمة الجانبية */
     section[data-testid="stSidebar"] {
         background-color: #111620;
         border-right: 1px solid #1f2937;
     }
-    /* تنسيق كروت الأرقام (Metrics) */
     div[data-testid="stMetric"] {
         background: linear-gradient(145deg, #161b26, #111620);
         border: 1px solid #242f40;
@@ -50,19 +47,15 @@ st.markdown("""
     }
     div[data-testid="stMetricValue"] {
         color: #f8fafc !important;
-        font-size: 1.6rem !important;
+        font-size: 1.55rem !important;
         font-weight: 700;
     }
-    /* تنسيق العنوان الرئيسي (Header Banner) */
     .hero-header {
         background: linear-gradient(90deg, #131b2c 0%, #0f2922 100%);
         border: 1px solid #1f3a34;
         border-radius: 14px;
         padding: 18px 24px;
         margin-bottom: 20px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
     }
     .hero-title {
         font-size: 1.65rem;
@@ -75,7 +68,6 @@ st.markdown("""
         color: #94a3b8;
         margin-top: 4px;
     }
-    /* كارت تسجيل الدخول */
     .login-card {
         background: #131926;
         border: 1px solid #243044;
@@ -85,7 +77,6 @@ st.markdown("""
         margin-top: 60px;
         text-align: center;
     }
-    /* تنسيق التبويبات */
     button[data-baseweb="tab"] {
         font-size: 1rem !important;
         font-weight: 600 !important;
@@ -96,12 +87,35 @@ st.markdown("""
         color: #00e676 !important;
         border-bottom-color: #00e676 !important;
     }
-    /* كروت الإشارات */
+    .reason-card {
+        background: linear-gradient(145deg, #13221d, #0f172a);
+        border: 1px solid #1f4d3d;
+        border-right: 5px solid #00e676;
+        border-radius: 12px;
+        padding: 18px 22px;
+        margin: 15px 0;
+    }
+    .reason-title {
+        color: #00e676;
+        font-size: 1.1rem;
+        font-weight: 700;
+        margin-bottom: 8px;
+    }
+    .basis-badge {
+        display: inline-block;
+        background-color: #1e3a8a;
+        color: #bfdbfe;
+        padding: 4px 12px;
+        border-radius: 20px;
+        font-size: 0.85rem;
+        font-weight: 600;
+        margin-bottom: 10px;
+    }
     .signal-box {
         background-color: #12211d;
         border-right: 4px solid #00e676;
         border-radius: 8px;
-        padding: 12px 16px;
+        padding: 10px 14px;
         margin-bottom: 8px;
         font-size: 0.95rem;
         color: #d1fae5;
@@ -177,7 +191,7 @@ EGX_STOCKS = {
 }
 
 @st.cache_data(ttl=1800)
-def fetch_data(ticker, period="1y"):
+def fetch_data(ticker, period="5y"):
     df = yf.download(ticker, period=period, interval="1d", progress=False)
     if df.empty:
         return df
@@ -219,48 +233,56 @@ def evaluate_strategy(df, strategy):
     score = 0
 
     if strategy == "الاتجاه (EMA + MACD)":
+        basis = "تحليل كلاسيكي (اتجاهي + متوسطات متحركة)"
         if last["EMA_20"] > last["EMA_50"]:
             score += 50
-            signals.append("✅ EMA20 فوق EMA50 (اتجاه صاعد واضح)")
+            signals.append("✅ المتوسط الأسي EMA20 يتداول أعلى من EMA50 (تأكيد اتجاه صاعد)")
         if last["MACD_12_26_9"] > last["MACDs_12_26_9"]:
             score += 50
-            signals.append("✅ تقاطع MACD إيجابي أعلى من خط الإشارة")
+            signals.append("✅ تقاطع MACD إيجابي أعلى من خط الإشارة (زخم شرائي)")
 
     elif strategy == "الزخم والارتداد (RSI + Bollinger)":
+        basis = "تحليل زخم وتشبع سعري (ارتداد من دعوم)"
         if 30 <= last["RSI_14"] <= 55 and last["RSI_14"] > prev["RSI_14"]:
             score += 50
-            signals.append(f"✅ مؤشر RSI ({last['RSI_14']:.1f}) يبدأ في الارتداد والصعود")
+            signals.append(f"✅ مؤشر القوة النسبية RSI ({last['RSI_14']:.1f}) يبدأ في الارتداد والصعود")
         if last["Close"] <= last["BBL_20_2.0"] * 1.03:
             score += 50
-            signals.append("✅ السعر قريب من الحد السفلي لبولينجر (منطقة ارتداد)")
+            signals.append("✅ السعر قريب من الحد السفلي لبولينجر باند (منطقة دعم وارتداد محتمل)")
 
     elif strategy == "انفجار السيولة (Volume Breakout)":
+        basis = "تحليل سيولة وحجم تداول (اختراق سعري)"
         if last["Volume"] > last["Vol_MA20"] * 1.5:
             score += 60
-            signals.append("✅ حجم تداول أعلى من المتوسط بـ 50% (دخول سيولة)")
+            signals.append("✅ حجم التداول أعلى من متوسط 20 جلسة بأكثر من 50% (دخول سيولة عالية)")
         if last["Close"] > prev["High"]:
             score += 40
-            signals.append("✅ اختراق وإغلاق أعلى من قمة جلسة أمس")
+            signals.append("✅ الشمعة أغلقت أعلى من قمة جلسة أمس (اختراق إيجابي)")
 
     else:  # التحليل الشامل
+        basis = "تحليل شامل مدمج (كلاسيكي اتجاهي + زخم + سيولة)"
         if last["EMA_20"] > last["EMA_50"]:
             score += 25
-            signals.append("✅ اتجاه صاعد (EMA 20 > EMA 50)")
+            signals.append("✅ تحليل كلاسيكي: اتجاه صاعد (EMA 20 > EMA 50)")
         if last["MACD_12_26_9"] > last["MACDs_12_26_9"]:
             score += 25
-            signals.append("✅ زخم إيجابي (MACD صاعد)")
+            signals.append("✅ تحليل زخم: تقاطع MACD إيجابي")
         if 40 <= last["RSI_14"] <= 70:
             score += 25
-            signals.append(f"✅ مؤشر RSI في منطقة صحية ({last['RSI_14']:.1f})")
+            signals.append(f"✅ تحليل زخم: مؤشر RSI في منطقة صحية ({last['RSI_14']:.1f})")
         if last["Volume"] > last["Vol_MA20"]:
             score += 25
-            signals.append("✅ سيولة أعلى من متوسط 20 جلسة")
+            signals.append("✅ تحليل سيولة: حجم تداول أعلى من متوسط 20 جلسة")
 
-    return score, signals
+    return score, signals, basis
+
+# حفظ السهم المختار في الـ Session State
+if "active_ticker" not in st.session_state:
+    st.session_state["active_ticker"] = "COMI.CA"
 
 # 5. القائمة الجانبية
 st.sidebar.markdown("## ⚙️ لوحة التحكم")
-st.sidebar.caption("تحكم في الاستراتيجية والسهم والفترة الزمنية")
+st.sidebar.caption("تحكم في الاستراتيجية والفترة الزمنية")
 st.sidebar.markdown("---")
 
 selected_strategy = st.sidebar.selectbox(
@@ -272,15 +294,11 @@ selected_strategy = st.sidebar.selectbox(
         "انفجار السيولة (Volume Breakout)",
     ],
 )
-selected_ticker = st.sidebar.selectbox(
-    "📌 السهم المختار للتحليل",
-    list(EGX_STOCKS.keys()),
-    format_func=lambda x: f"{EGX_STOCKS[x]} ({x.replace('.CA', '')})",
-)
+
 chart_period = st.sidebar.select_slider(
     "⏱️ الفترة الزمنية للشارت",
-    options=["3mo", "6mo", "1y", "2y"],
-    value="6mo",
+    options=["1y", "2y", "5y", "max"],
+    value="5y",
 )
 show_bb = st.sidebar.checkbox("إظهار Bollinger Bands على الشارت", value=True)
 
@@ -298,7 +316,7 @@ st.markdown(f"""
 <div class="hero-header">
     <div>
         <div class="hero-title">📈 منصة تحليل البورصة المصرية (EGX Pro)</div>
-        <div class="hero-sub">الاستراتيجية المفعلة: <b style="color:#00e676;">{selected_strategy}</b> &nbsp;|&nbsp; عدد الأسهم المفحوصة: <b>{len(EGX_STOCKS)} سهم</b></div>
+        <div class="hero-sub">الاستراتيجية المفعلة: <b style="color:#00e676;">{selected_strategy}</b> &nbsp;|&nbsp; اضغط على أي سهم في الجدول لعرض شارت 5 سنين وسبب الاختيار</div>
     </div>
 </div>
 """, unsafe_allow_html=True)
@@ -308,7 +326,7 @@ results = []
 for ticker, name in EGX_STOCKS.items():
     d = fetch_data(ticker, period="6mo")
     if not d.empty and len(d) > 50:
-        sc, _ = evaluate_strategy(d, selected_strategy)
+        sc, _, basis = evaluate_strategy(d, selected_strategy)
         last_close = float(d["Close"].iloc[-1])
         prev_close = float(d["Close"].iloc[-2])
         chg = ((last_close - prev_close) / prev_close) * 100
@@ -320,12 +338,13 @@ for ticker, name in EGX_STOCKS.items():
             "التغير %": round(chg, 2),
             "RSI": round(rsi_val, 1),
             "التقييم": sc,
+            "الأساس": basis.split("(")[0].strip(),
             "الحالة": "🟢 إيجابي" if sc >= 75 else ("🟡 متابعة" if sc >= 50 else "⚪ حيادي"),
         })
 
 # 8. ملخص سريع للسوق في الأعلى
 if results:
-    res_df = pd.DataFrame(results).sort_values(by=["التقييم", "التغير %"], ascending=False)
+    res_df = pd.DataFrame(results).sort_values(by=["التقييم", "التغير %"], ascending=False).reset_index(drop=True)
     pos_count = len(res_df[res_df["التقييم"] >= 50])
     top_stock = res_df.iloc[0]
     gainers = len(res_df[res_df["التغير %"] > 0])
@@ -338,112 +357,24 @@ if results:
 
 st.markdown("<br>", unsafe_allow_html=True)
 
-# 9. التبويبات الرئيسية
-tab1, tab2, tab3 = st.tabs(["📊 فحص السوق (Screener)", "📈 الشارت التفصيلي", "⚡ إشارات السهم المختار"])
-
-# --- التبويب 1: جدول الفحص ---
-with tab1:
-    if results:
-        st.dataframe(
-            res_df,
-            use_container_width=True,
-            hide_index=True,
-            column_config={
-                "التقييم": st.column_config.ProgressColumn(
-                    "التقييم (من 100)",
-                    min_value=0,
-                    max_value=100,
-                    format="%d%%",
-                ),
-                "التغير %": st.column_config.NumberColumn(
-                    "التغير اليومي %",
-                    format="%.2f%%",
-                ),
-                "السعر (ج.م)": st.column_config.NumberColumn(
-                    "السعر (ج.م)",
-                    format="%.2f",
-                ),
-            },
-            height=520,
-        )
-    else:
-        st.warning("تعذر جلب بيانات السوق حالياً.")
-
-# --- جلب بيانات السهم المختار للتبويب 2 و 3 ---
-df = fetch_data(selected_ticker, period=chart_period)
-
-# --- التبويب 2: الشارت التفصيلي ---
-with tab2:
-    if not df.empty and len(df) > 50:
-        last = df.iloc[-1]
-        prev = df.iloc[-2]
-        pct_change = ((last["Close"] - prev["Close"]) / prev["Close"]) * 100
-        score, signals = evaluate_strategy(df, selected_strategy)
-
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("السهم المختار", selected_ticker.replace(".CA", ""), EGX_STOCKS[selected_ticker])
-        c2.metric("آخر سعر", f"{last['Close']:.2f} ج.م", f"{pct_change:.2f}%")
-        c3.metric("تقييم الاستراتيجية", f"{score} / 100")
-        c4.metric("مؤشر RSI (14)", f"{last['RSI_14']:.1f}")
-
-        # ألوان أعمدة حجم التداول حسب اتجاه الشمعة
-        vol_colors = ["#00e676" if c >= o else "#ff5252" for c, o in zip(df["Close"], df["Open"])]
-
-        fig = make_subplots(
-            rows=3, cols=1, shared_xaxes=True,
-            vertical_spacing=0.04,
-            row_heights=[0.60, 0.20, 0.20],
-        )
-
-        # الشموع اليابانية
-        fig.add_trace(go.Candlestick(
-            x=df.index, open=df["Open"], high=df["High"],
-            low=df["Low"], close=df["Close"],
-            increasing_line_color="#00e676", decreasing_line_color="#ff5252",
-            name="السعر"
-        ), row=1, col=1)
-
-        # المتوسطات المتحركة
-        fig.add_trace(go.Scatter(x=df.index, y=df["EMA_20"], name="EMA 20", line=dict(color="#2979ff", width=1.6)), row=1, col=1)
-        fig.add_trace(go.Scatter(x=df.index, y=df["EMA_50"], name="EMA 50", line=dict(color="#ff9100", width=1.6)), row=1, col=1)
-
-        # بولينجر باند
-        if show_bb:
-            fig.add_trace(go.Scatter(x=df.index, y=df["BBU_20_2.0"], name="BB Upper", line=dict(color="rgba(148,163,184,0.45)", width=1, dash="dot")), row=1, col=1)
-            fig.add_trace(go.Scatter(x=df.index, y=df["BBL_20_2.0"], name="BB Lower", line=dict(color="rgba(148,163,184,0.45)", width=1, dash="dot"), fill="tonexty", fillcolor="rgba(148,163,184,0.06)"), row=1, col=1)
-
-        # حجم التداول
-        fig.add_trace(go.Bar(x=df.index, y=df["Volume"], name="السيولة", marker_color=vol_colors, opacity=0.8), row=2, col=1)
-
-        # مؤشر RSI
-        fig.add_trace(go.Scatter(x=df.index, y=df["RSI_14"], name="RSI 14", line=dict(color="#a855f7", width=1.8)), row=3, col=1)
-        fig.add_hline(y=70, line_dash="dash", line_color="#ff5252", line_width=1, row=3, col=1)
-        fig.add_hline(y=30, line_dash="dash", line_color="#00e676", line_width=1, row=3, col=1)
-
-        fig.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#0b0e14",
-            plot_bgcolor="#111620",
-            height=680,
-            xaxis_rangeslider_visible=False,
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            margin=dict(l=15, r=15, t=40, b=15),
-        )
-        fig.update_xaxes(showgrid=True, gridcolor="#1f2937")
-        fig.update_yaxes(showgrid=True, gridcolor="#1f2937")
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        st.error("تعذر سحب بيانات هذا السهم حالياً من Yahoo Finance.")
-
-# --- التبويب 3: الإشارات ---
-with tab3:
-    if not df.empty and len(df) > 50:
-        score, signals = evaluate_strategy(df, selected_strategy)
-        st.subheader(f"📌 تحليل سهم {EGX_STOCKS[selected_ticker]} ({selected_ticker.replace('.CA', '')})")
-        st.progress(score / 100, text=f"قوة الإشارة حسب استراتيجية {selected_strategy}: {score} / 100")
-
-        if signals:
-            for sig in signals:
-                st.markdown(f'<div class="signal-box">{sig}</div>', unsafe_allow_html=True)
-        else:
-            st.markdown('<div class="signal-empty">⚠️ لا توجد إشارات شراء واضحة لهذا السهم حسب الاستراتيجية المختارة حالياً.</div>', unsafe_allow_html=True)
+# 9. جدول فحص السوق التفاعلي (اضغط على أي سهم لاختياره!)
+st.subheader("📊 جدول فحص السوق — اضغط على أي صف لعرض تحليله والشارت")
+if results:
+    selection = st.dataframe(
+        res_df,
+        use_container_width=True,
+        hide_index=True,
+        on_select="rerun",
+        selection_mode="single-row",
+        column_config={
+            "التقييم": st.column_config.ProgressColumn(
+                "التقييم (من 100)",
+                min_value=0,
+                max_value=100,
+                format="%d%%",
+            ),
+            "التغير %": st.column_config.NumberColumn(
+                "التغير اليومي %",
+                format="%.2f%%",
+            ),
+            "السعر (ج.م)": st.column_config.NumberColumn
