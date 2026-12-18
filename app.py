@@ -1,6 +1,7 @@
 import streamlit as st
 import yfinance as yf
 import pandas as pd
+import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
@@ -13,16 +14,16 @@ st.markdown("""
     section[data-testid="stSidebar"] { background-color: #111620; border-right: 1px solid #1f2937; }
     div[data-testid="stMetric"] {
         background: linear-gradient(145deg, #161b26, #111620);
-        border: 1px solid #242f40; border-radius: 12px; padding: 16px 20px;
+        border: 1px solid #242f40; border-radius: 12px; padding: 14px 18px;
     }
-    div[data-testid="stMetricLabel"] { color: #94a3b8 !important; font-size: 0.9rem !important; }
-    div[data-testid="stMetricValue"] { color: #f8fafc !important; font-size: 1.55rem !important; font-weight: 700; }
+    div[data-testid="stMetricLabel"] { color: #94a3b8 !important; font-size: 0.85rem !important; }
+    div[data-testid="stMetricValue"] { color: #f8fafc !important; font-size: 1.45rem !important; font-weight: 700; }
     .hero-header {
         background: linear-gradient(90deg, #131b2c 0%, #0f2922 100%);
-        border: 1px solid #1f3a34; border-radius: 14px; padding: 18px 24px; margin-bottom: 20px;
+        border: 1px solid #1f3a34; border-radius: 14px; padding: 18px 24px; margin-bottom: 18px;
     }
-    .hero-title { font-size: 1.65rem; font-weight: 800; color: #ffffff; margin: 0; }
-    .hero-sub { font-size: 0.92rem; color: #94a3b8; margin-top: 4px; }
+    .hero-title { font-size: 1.6rem; font-weight: 800; color: #ffffff; margin: 0; }
+    .hero-sub { font-size: 0.9rem; color: #94a3b8; margin-top: 4px; }
     .login-card {
         background: #131926; border: 1px solid #243044; border-radius: 16px;
         padding: 32px; margin-top: 60px; text-align: center;
@@ -30,20 +31,25 @@ st.markdown("""
     .reason-card {
         background: linear-gradient(145deg, #13221d, #0f172a);
         border: 1px solid #1f4d3d; border-right: 5px solid #00e676;
-        border-radius: 12px; padding: 18px 22px; margin: 15px 0;
+        border-radius: 12px; padding: 16px 20px; margin: 12px 0;
     }
-    .reason-title { color: #00e676; font-size: 1.1rem; font-weight: 700; margin-bottom: 8px; }
+    .risk-card {
+        background: linear-gradient(145deg, #1e1b2e, #111827);
+        border: 1px solid #374151; border-right: 5px solid #f59e0b;
+        border-radius: 12px; padding: 16px 20px; margin: 12px 0;
+    }
+    .reason-title { color: #00e676; font-size: 1.05rem; font-weight: 700; margin-bottom: 6px; }
     .basis-badge {
         display: inline-block; background-color: #1e3a8a; color: #bfdbfe;
-        padding: 4px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; margin-bottom: 10px;
+        padding: 3px 10px; border-radius: 16px; font-size: 0.8rem; font-weight: 600; margin: 2px 4px 6px 0;
     }
     .signal-box {
         background-color: #12211d; border-right: 4px solid #00e676;
-        border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; font-size: 0.95rem; color: #d1fae5;
+        border-radius: 6px; padding: 8px 12px; margin-bottom: 6px; font-size: 0.9rem; color: #d1fae5;
     }
-    .signal-empty {
-        background-color: #241b15; border-right: 4px solid #f59e0b;
-        border-radius: 8px; padding: 12px 16px; color: #fde68a;
+    .signal-warn {
+        background-color: #2b1d14; border-right: 4px solid #f59e0b;
+        border-radius: 6px; padding: 8px 12px; margin-bottom: 6px; font-size: 0.9rem; color: #fde68a;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -54,7 +60,7 @@ def check_login():
     if not st.session_state["authenticated"]:
         _, col2, _ = st.columns([1.2, 1.6, 1.2])
         with col2:
-            st.markdown('<div class="login-card"><h1>📈 EGX Pro Terminal</h1><p style="color:#94a3b8;">منصة التحليل الفني الذكي للبورصة المصرية</p></div>', unsafe_allow_html=True)
+            st.markdown('<div class="login-card"><h1>📈 EGX Pro Terminal</h1><p style="color:#94a3b8;">منصة التحليل الشامل وإدارة المخاطر للبورصة المصرية</p></div>', unsafe_allow_html=True)
             with st.form("login_form"):
                 user = st.text_input("اسم المستخدم (Username)")
                 pwd = st.text_input("كلمة المرور (Password)", type="password")
@@ -83,6 +89,7 @@ EGX_STOCKS = {
     "CCAP.CA": "القلعة", "ADIB.CA": "مصرف أبوظبي الإسلامي",
 }
 
+
 @st.cache_data(ttl=1800)
 def fetch_data(ticker, period="5y"):
     df = yf.download(ticker, period=period, interval="1d", progress=False)
@@ -98,54 +105,115 @@ def fetch_data(ticker, period="5y"):
     df["RSI_14"] = 100 - (100 / (1 + (gain / loss.replace(0, float("nan")))))
     ema12 = df["Close"].ewm(span=12, adjust=False).mean()
     ema26 = df["Close"].ewm(span=26, adjust=False).mean()
-    df["MACD_12_26_9"] = ema12 - ema26
-    df["MACDs_12_26_9"] = df["MACD_12_26_9"].ewm(span=9, adjust=False).mean()
+    df["MACD"] = ema12 - ema26
+    df["MACDs"] = df["MACD"].ewm(span=9, adjust=False).mean()
     bb_mid = df["Close"].rolling(20).mean()
     bb_std = df["Close"].rolling(20).std()
-    df["BBU_20_2.0"] = bb_mid + 2 * bb_std
-    df["BBL_20_2.0"] = bb_mid - 2 * bb_std
+    df["BBU"] = bb_mid + 2 * bb_std
+    df["BBL"] = bb_mid - 2 * bb_std
     df["Vol_MA20"] = df["Volume"].rolling(20).mean()
+    tr = pd.concat([
+        df["High"] - df["Low"],
+        (df["High"] - df["Close"].shift()).abs(),
+        (df["Low"] - df["Close"].shift()).abs()
+    ], axis=1).max(axis=1)
+    df["ATR_14"] = tr.rolling(14).mean()
     return df
 
-def evaluate_strategy(df, strategy):
+def analyze_stock_full(df, strategy):
     last, prev = df.iloc[-1], df.iloc[-2]
-    signals, score = [], 0
-    if strategy == "الاتجاه (EMA + MACD)":
-        basis = "تحليل كلاسيكي (اتجاهي + متوسطات متحركة)"
-        if last["EMA_20"] > last["EMA_50"]:
-            score += 50; signals.append("✅ EMA20 أعلى من EMA50 (اتجاه صاعد)")
-        if last["MACD_12_26_9"] > last["MACDs_12_26_9"]:
-            score += 50; signals.append("✅ تقاطع MACD إيجابي أعلى من خط الإشارة")
-    elif strategy == "الزخم والارتداد (RSI + Bollinger)":
-        basis = "تحليل زخم وتشبع سعري (ارتداد من دعوم)"
-        if 30 <= last["RSI_14"] <= 55 and last["RSI_14"] > prev["RSI_14"]:
-            score += 50; signals.append(f"✅ مؤشر RSI ({last['RSI_14']:.1f}) يبدأ في الارتداد")
-        if last["Close"] <= last["BBL_20_2.0"] * 1.03:
-            score += 50; signals.append("✅ السعر قريب من الحد السفلي لبولينجر")
-    elif strategy == "انفجار السيولة (Volume Breakout)":
-        basis = "تحليل سيولة وحجم تداول (اختراق سعري)"
-        if last["Volume"] > last["Vol_MA20"] * 1.5:
-            score += 60; signals.append("✅ حجم التداول أعلى من المتوسط بـ 50%")
-        if last["Close"] > prev["High"]:
-            score += 40; signals.append("✅ اختراق قمة جلسة أمس")
+    close, open_p, high, low = float(last["Close"]), float(last["Open"]), float(last["High"]), float(last["Low"])
+    recent = df.tail(60)
+    support = float(recent["Low"].min())
+    resistance = float(recent["High"].max())
+    # 1) نماذج الشموع
+    body = abs(close - open_p)
+    rng = max(high - low, 0.0001)
+    lower_wick = min(open_p, close) - low
+    upper_wick = high - max(open_p, close)
+    candle = "شمعة عادية"
+    if lower_wick >= 2 * body and upper_wick <= body * 0.6:
+        candle = "مطرقة انعكاسية (Hammer) 🟢"
+    elif prev["Close"] < prev["Open"] and close > open_p and close > prev["Open"] and open_p < prev["Close"]:
+        candle = "ابتلاعي شرائي (Bullish Engulfing) 🟢"
+    elif body <= rng * 0.1:
+        candle = "دوجي تردد (Doji) 🟡"
+    elif upper_wick >= 2 * body and lower_wick <= body * 0.6:
+        candle = "شهاب هابط (Shooting Star) 🔴"
+
+    # 2) تحليل موجي / فيبوناتشي
+    swing_high = float(recent["High"].max())
+    swing_low = float(recent["Low"].min())
+    wave_range = max(swing_high - swing_low, 0.0001)
+    fib_pos = (swing_high - close) / wave_range  # 0 = عند القمة، 1 = عند القاع
+    wave_state = "تصحيح ذهبي مثالي (0.38-0.62)" if 0.35 <= fib_pos <= 0.65 else ("قريب من قمة الموجة (ممتد)" if fib_pos < 0.25 else "قريب من قاع الموجة")
+
+    # 3) تحليل زمني (عدد الجلسات من آخر قاع وقمة)
+    bars_from_low = len(recent) - 1 - int(np.argmin(recent["Low"].values))
+    bars_from_high = len(recent) - 1 - int(np.argmax(recent["High"].values))
+    time_note = f"{bars_from_low} جلسة من القاع | {bars_from_high} جلسة من القمة"
+
+    # 4) محرك الريسك والامتداد
+    ema20 = float(last["EMA_20"])
+    atr = float(last["ATR_14"]) if not np.isnan(last["ATR_14"]) else close * 0.03
+    ext_pct = ((close - ema20) / ema20) * 100
+    day_chg = ((close - float(prev["Close"])) / float(prev["Close"])) * 100
+    stop_loss = max(support * 0.99, close - 1.5 * atr)
+    if stop_loss >= close:
+        stop_loss = close - 1.5 * atr
+    target = resistance if resistance > close * 1.03 else close + 3.0 * atr
+    risk = max(close - stop_loss, 0.01)
+    reward = max(target - close, 0.01)
+    rr_ratio = reward / risk
+    risk_pct = (risk / close) * 100
+
+    if ext_pct > 8 or day_chg > 7 or rr_ratio < 1.2:
+        risk_label = "🔴 ريسك عالي (لا تطارد)"
+        risk_ok = False
+    elif rr_ratio >= 2.0 and ext_pct <= 5:
+        risk_label = "🟢 ريسك منخفض (فرصة ممتازة)"
+        risk_ok = True
     else:
-        basis = "تحليل شامل مدمج (كلاسيكي + زخم + سيولة)"
-        if last["EMA_20"] > last["EMA_50"]:
-            score += 25; signals.append("✅ اتجاه صاعد (EMA 20 > EMA 50)")
-        if last["MACD_12_26_9"] > last["MACDs_12_26_9"]:
-            score += 25; signals.append("✅ زخم إيجابي (MACD صاعد)")
-        if 40 <= last["RSI_14"] <= 70:
-            score += 25; signals.append(f"✅ RSI صحي ({last['RSI_14']:.1f})")
-        if last["Volume"] > last["Vol_MA20"]:
-            score += 25; signals.append("✅ سيولة أعلى من المتوسط")
-    return score, signals, basis
+        risk_label = "🟡 ريسك متوسط (دخول جزئي)"
+        risk_ok = True
+
+    # 5) التقييم حسب الاستراتيجية والمدارس
+    signals, score = [], 0
+    if last["EMA_20"] > last["EMA_50"]:
+        score += 20; signals.append("✅ كلاسيكي: اتجاه صاعد (EMA20 > EMA50)")
+    if close > float(prev["High"]):
+        score += 15; signals.append("✅ نماذج: اختراق قمة جلسة أمس")
+    if "🟢" in candle:
+        score += 15; signals.append(f"✅ شموع: ظهور نموذج {candle}")
+    if 0.35 <= fib_pos <= 0.70:
+        score += 15; signals.append(f"✅ موجي/فيبوناتشي: السعر في منطقة تصحيح صحية ({fib_pos:.2f})")
+    if bars_from_low <= 20:
+        score += 10; signals.append(f"✅ زمني: الموجة الصاعدة لسه في بدايتها ({bars_from_low} جلسة من القاع)")
+    if last["MACD"] > last["MACDs"]:
+        score += 10; signals.append("✅ زخم: تقاطع MACD إيجابي")
+    if last["Volume"] > last["Vol_MA20"]:
+        score += 15; signals.append("✅ سيولة: حجم تداول أعلى من متوسط 20 جلسة")
+
+    # خصم نقاط لو الريسك عالي أو السهم ممتد زيادة
+    if not risk_ok:
+        score = max(0, score - 20)
+        signals.append(f"⚠️ تحذير ريسك: السهم ممتد عن EMA20 بنسبة {ext_pct:.1f}% أو العائد للمخاطرة ضعيف ({rr_ratio:.1f}:1)")
+
+    return {
+        "score": min(100, score), "signals": signals, "candle": candle,
+        "wave_state": wave_state, "fib_pos": fib_pos, "time_note": time_note,
+        "bars_low": bars_from_low, "ext_pct": ext_pct, "day_chg": day_chg,
+        "stop_loss": stop_loss, "target": target, "rr": rr_ratio,
+        "risk_pct": risk_pct, "risk_label": risk_label, "support": support, "resistance": resistance
+    }
 
 if "active_ticker" not in st.session_state:
     st.session_state["active_ticker"] = "COMI.CA"
 
 st.sidebar.markdown("## ⚙️ لوحة التحكم")
-selected_strategy = st.sidebar.selectbox("🎯 استراتيجية الفحص", ["التحليل الشامل", "الاتجاه (EMA + MACD)", "الزخم والارتداد (RSI + Bollinger)", "انفجار السيولة (Volume Breakout)"])
-chart_period = st.sidebar.select_slider("⏱️ الفترة الزمنية", options=["1y", "2y", "5y", "max"], value="5y")
+selected_strategy = st.sidebar.selectbox("🎯 وضع الفحص", ["التحليل الشامل (الكل + الريسك)", "موجي وفيبوناتشي", "سيولة واختراق", "كلاسيكي ونماذج"])
+chart_period = st.sidebar.select_slider("⏱️ الفترة الزمنية للشارت", options=["1y", "2y", "5y", "max"], value="5y")
+hide_high_risk = st.sidebar.checkbox("🛡️ إخفاء أسهم الريسك العالي", value=False)
 show_bb = st.sidebar.checkbox("إظهار Bollinger Bands", value=True)
 c_b1, c_b2 = st.sidebar.columns(2)
 if c_b1.button("🔄 تحديث", use_container_width=True):
@@ -153,39 +221,41 @@ if c_b1.button("🔄 تحديث", use_container_width=True):
 if c_b2.button("🚪 خروج", use_container_width=True):
     st.session_state["authenticated"] = False; st.rerun()
 
-st.markdown(f'<div class="hero-header"><div class="hero-title">📈 منصة تحليل البورصة المصرية (EGX Pro)</div><div class="hero-sub">الاستراتيجية: <b style="color:#00e676;">{selected_strategy}</b> | اضغط على أي سهم في الجدول لعرض شارت 5 سنين وسبب الاختيار</div></div>', unsafe_allow_html=True)
+st.markdown(f'<div class="hero-header"><div class="hero-title">📈 منصة التحليل الشامل وإدارة المخاطر (EGX Pro)</div><div class="hero-sub">دمج: <b>كلاسيكي + موجي/فيبوناتشي + زمني + شموع + سيولة + محرك الريسك (R:R)</b></div></div>', unsafe_allow_html=True)
 
 results = []
 for ticker, name in EGX_STOCKS.items():
     d = fetch_data(ticker, period="6mo")
-    if not d.empty and len(d) > 50:
-        sc, _, basis = evaluate_strategy(d, selected_strategy)
-        lc, pc = float(d["Close"].iloc[-1]), float(d["Close"].iloc[-2])
+    if not d.empty and len(d) > 60:
+        a = analyze_stock_full(d, selected_strategy)
+        if hide_high_risk and "🔴" in a["risk_label"]:
+            continue
         results.append({
             "الرمز": ticker.replace(".CA", ""), "اسم السهم": name,
-            "السعر (ج.م)": round(lc, 2), "التغير %": round(((lc - pc) / pc) * 100, 2),
-            "RSI": round(float(d["RSI_14"].iloc[-1]), 1), "التقييم": sc,
-            "الأساس": basis.split("(")[0].strip(),
-            "الحالة": "🟢 إيجابي" if sc >= 75 else ("🟡 متابعة" if sc >= 50 else "⚪ حيادي"),
+            "السعر": round(float(d["Close"].iloc[-1]), 2), "اليوم %": round(a["day_chg"], 2),
+            "التقييم": a["score"], "الامتداد %": round(a["ext_pct"], 1),
+            "R:R": round(a["rr"], 2), "المخاطرة": a["risk_label"],
+            "الشمعة": a["candle"].split(" ")[0], "الحالة الموجية": a["wave_state"],
         })
 
 if results:
-    res_df = pd.DataFrame(results).sort_values(by=["التقييم", "التغير %"], ascending=False).reset_index(drop=True)
+    res_df = pd.DataFrame(results).sort_values(by=["التقييم", "R:R"], ascending=False).reset_index(drop=True)
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("إجمالي الأسهم", f"{len(res_df)}")
-    k2.metric("أسهم إيجابية (≥50)", f"{len(res_df[res_df['التقييم'] >= 50])}", f"{len(res_df[res_df['التغير %'] > 0])} صاعد اليوم")
-    k3.metric("أعلى تقييم", f"{res_df.iloc[0]['الرمز']}", f"{res_df.iloc[0]['التقييم']} / 100")
-    k4.metric("أفضل أداء يومي", f"{res_df.loc[res_df['التغير %'].idxmax(), 'الرمز']}", f"{res_df['التغير %'].max():.2f}%")
+    k1.metric("إجمالي الأسهم المعروضة", f"{len(res_df)}")
+    k2.metric("أسهم ريسك منخفض 🟢", f"{len(res_df[res_df['المخاطرة'].str.contains('🟢')])}")
+    k3.metric("أعلى تقييم شامل", f"{res_df.iloc[0]['الرمز']}", f"{res_df.iloc[0]['التقييم']} / 100")
+    k4.metric("أفضل عائد/مخاطرة", f"{res_df.loc[res_df['R:R'].idxmax(), 'الرمز']}", f"{res_df['R:R'].max():.2f} : 1")
 
-st.subheader("📊 جدول فحص السوق — اضغط على أي صف لعرض تحليله والشارت")
+st.subheader("📊 جدول فحص السوق — اضغط على أي سهم لعرض التحليل الشامل والريسك والشارت")
 if results:
     sel = st.dataframe(
         res_df, use_container_width=True, hide_index=True, on_select="rerun", selection_mode="single-row",
         column_config={
-            "التقييم": st.column_config.ProgressColumn("التقييم (من 100)", min_value=0, max_value=100, format="%d%%"),
-            "التغير %": st.column_config.NumberColumn("التغير %", format="%.2f%%"),
-            "السعر (ج.م)": st.column_config.NumberColumn("السعر (ج.م)", format="%.2f"),
-        }, height=380,
+            "التقييم": st.column_config.ProgressColumn("التقييم (100)", min_value=0, max_value=100, format="%d%%"),
+            "اليوم %": st.column_config.NumberColumn("اليوم %", format="%.2f%%"),
+            "الامتداد %": st.column_config.NumberColumn("امتداد عن EMA20 %", format="%.1f%%"),
+            "R:R": st.column_config.NumberColumn("العائد/المخاطرة", format="%.2f"),
+        }, height=360,
     )
     if sel and sel.selection and sel.selection.rows:
         st.session_state["active_ticker"] = res_df.iloc[sel.selection.rows[0]]["الرمز"] + ".CA"
@@ -193,22 +263,41 @@ if results:
 st.markdown("---")
 active_ticker = st.session_state["active_ticker"]
 df = fetch_data(active_ticker, period=chart_period)
-if not df.empty and len(df) > 50:
-    score, signals, basis = evaluate_strategy(df, selected_strategy)
+if not df.empty and len(df) > 60:
+    a = analyze_stock_full(df, selected_strategy)
     last, sig_date = df.iloc[-1], df.index[-1]
     sig_str = sig_date.strftime("%Y-%m-%d")
-    sig_html = "".join([f'<div class="signal-box">{s}</div>' for s in signals]) if signals else '<div class="signal-empty">⚠️ لا توجد إشارات شراء قوية لهذا السهم على هذه الشمعة.</div>'
-    st.markdown(f'<div class="reason-card"><div class="reason-title">🔍 لماذا تم اختيار سهم {EGX_STOCKS[active_ticker]} ({active_ticker.replace(".CA", "")})؟</div><span class="basis-badge">الأساس الفني: {basis}</span><p style="color:#cbd5e1;"><b>شمعة الإشارة:</b> <span style="color:#facc15;">{sig_str}</span> | <b>السعر:</b> {last["Close"]:.2f} ج.م | <b>التقييم:</b> <span style="color:#00e676;">{score}/100</span></p>{sig_html}</div>', unsafe_allow_html=True)
+
+    r1, r2, r3, r4, r5 = st.columns(5)
+    r1.metric("تقييم المخاطرة", a["risk_label"].split(" ")[0], a["risk_label"].split(" ", 1)[1])
+    r2.metric("نسبة العائد/المخاطرة", f"{a['rr']:.2f} : 1")
+    r3.metric("الامتداد عن EMA20", f"{a['ext_pct']:.1f}%", f"اليوم: {a['day_chg']:.2f}%")
+    r4.metric("وقف الخسارة المقترح", f"{a['stop_loss']:.2f} ج.م", f"-{a['risk_pct']:.1f}%")
+    r5.metric("الهدف القادم", f"{a['target']:.2f} ج.م")
+
+    sig_html = "".join([f'<div class="{"signal-warn" if s.startswith("⚠️") else "signal-box"}">{s}</div>' for s in a["signals"]])
+    st.markdown(f"""
+    <div class="reason-card">
+        <div class="reason-title">🔍 التقرير الشامل لسهم {EGX_STOCKS[active_ticker]} ({active_ticker.replace(".CA", "")}) — شمعة {sig_str}</div>
+        <span class="basis-badge">الشمعة: {a['candle']}</span>
+        <span class="basis-badge">الموجة/فيبو: {a['wave_state']}</span>
+        <span class="basis-badge">الزمن: {a['time_note']}</span>
+        <span class="basis-badge">دعم: {a['support']:.2f} | مقاومة: {a['resistance']:.2f}</span>
+        <div style="margin-top:8px;">{sig_html}</div>
+    </div>
+    """, unsafe_allow_html=True)
 
     vcol = ["#00e676" if c >= o else "#ff5252" for c, o in zip(df["Close"], df["Open"])]
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.60, 0.20, 0.20])
     fig.add_trace(go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], increasing_line_color="#00e676", decreasing_line_color="#ff5252", name="السعر"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=[sig_date], y=[last["High"] * 1.04], mode="markers+text", marker=dict(symbol="triangle-down", size=14, color="#facc15"), text=[f"شمعة الإشارة ({sig_str})"], textposition="top center", textfont=dict(color="#facc15", size=11), name="شمعة التصفية"), row=1, col=1)
+    fig.add_trace(go.Scatter(x=[sig_date], y=[float(last["High"]) * 1.04], mode="markers+text", marker=dict(symbol="triangle-down", size=14, color="#facc15"), text=[f"شمعة الإشارة ({sig_str})"], textposition="top center", textfont=dict(color="#facc15", size=11), name="شمعة التصفية"), row=1, col=1)
+    fig.add_hline(y=a["stop_loss"], line_dash="dot", line_color="#ff5252", annotation_text=f"SL: {a['stop_loss']:.2f}", row=1, col=1)
+    fig.add_hline(y=a["target"], line_dash="dot", line_color="#00e676", annotation_text=f"TP: {a['target']:.2f}", row=1, col=1)
     fig.add_trace(go.Scatter(x=df.index, y=df["EMA_20"], name="EMA 20", line=dict(color="#2979ff", width=1.4)), row=1, col=1)
     fig.add_trace(go.Scatter(x=df.index, y=df["EMA_50"], name="EMA 50", line=dict(color="#ff9100", width=1.4)), row=1, col=1)
     if show_bb:
-        fig.add_trace(go.Scatter(x=df.index, y=df["BBU_20_2.0"], name="BB Upper", line=dict(color="rgba(148,163,184,0.35)", width=1, dash="dot")), row=1, col=1)
-        fig.add_trace(go.Scatter(x=df.index, y=df["BBL_20_2.0"], name="BB Lower", line=dict(color="rgba(148,163,184,0.35)", width=1, dash="dot"), fill="tonexty", fillcolor="rgba(148,163,184,0.05)"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df["BBU"], name="BB Upper", line=dict(color="rgba(148,163,184,0.35)", width=1, dash="dot")), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=df["BBL"], name="BB Lower", line=dict(color="rgba(148,163,184,0.35)", width=1, dash="dot"), fill="tonexty", fillcolor="rgba(148,163,184,0.05)"), row=1, col=1)
     fig.add_trace(go.Bar(x=df.index, y=df["Volume"], name="السيولة", marker_color=vcol, opacity=0.8), row=2, col=1)
     fig.add_trace(go.Scatter(x=df.index, y=df["RSI_14"], name="RSI 14", line=dict(color="#a855f7", width=1.6)), row=3, col=1)
     fig.add_hline(y=70, line_dash="dash", line_color="#ff5252", line_width=1, row=3, col=1)
