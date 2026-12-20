@@ -1,7 +1,10 @@
 from datetime import datetime
 import json
 import textwrap
+import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
@@ -108,6 +111,136 @@ def fetch_egx_scanner():
         return pd.DataFrame()
 
 
+@st.cache_data(ttl=1800)
+def fetch_daily_history(symbol: str, days: int = 900) -> pd.DataFrame:
+    """جلب بيانات تاريخية يومية عبر Stooq أو Yahoo كبديل بسيط."""
+    candidates = [f"{symbol.lower()}.eg", f"{symbol.upper()}.CA"]
+    for ticker in candidates:
+        if ticker.endswith(".eg"):
+            url = f"https://stooq.com/q/d/l/?s={ticker}&i=d"
+            try:
+                df = pd.read_csv(url)
+                if not df.empty and {"Date", "Open", "High", "Low", "Close"}.issubset(df.columns):
+                    df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+                    df = df.dropna(subset=["Date", "Close"]).sort_values("Date").tail(days)
+                    df = df.set_index("Date")[["Open", "High", "Low", "Close"]].astype(float)
+                    if len(df) >= 80:
+                        return df
+            except Exception:
+                continue
+        else:
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?range=5y&interval=1d"
+            try:
+                r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+                r.raise_for_status()
+                res = r.json()["chart"]["result"][0]
+                ts = pd.to_datetime(res["timestamp"], unit="s")
+                q = res["indicators"]["quote"][0]
+                df = pd.DataFrame({
+                    "Open": q["open"],
+                    "High": q["high"],
+                    "Low": q["low"],
+                    "Close": q["close"],
+                }, index=ts).dropna(subset=["Close"]).tail(days)
+                if len(df) >= 80:
+                    return df.astype(float)
+            except Exception:
+                continue
+    return pd.DataFrame()
+
+
+def calc_macd(series: pd.Series, fast=12, slow=26, signal=9):
+    ema_fast = series.ewm(span=fast, adjust=False).mean()
+    ema_slow = series.ewm(span=slow, adjust=False).mean()
+    macd = ema_fast - ema_slow
+    sig = macd.ewm(span=signal, adjust=False).mean()
+    return macd, sig
+
+
+def calc_rsi(series: pd.Series, period=14):
+    delta = series.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / period, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / period, adjust=False).mean()
+    rs = gain / loss.replace(0, np.nan)
+    return 100 - (100 / (1 + rs))
+
+
+def calc_stochastic(df: pd.DataFrame, k_period=14, d_period=3):
+    low_min = df["Low"].rolling(k_period).min()
+    high_max = df["High"].rolling(k_period).max()
+    k = 100 * (df["Close"] - low_min) / (high_max - low_min).replace(0, np.nan)
+    d = k.rolling(d_period).mean()
+    return k, d
+
+
+def build_weekly_macd_signals(daily_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    MACD Buy Signal على اليومي + تأكيد أسبوعي + RSI & Stochastic في أوضاع شراء
+    وتنفيذ/رسم الإشارة على الفريم الأسبوعي.
+    """
+    d = daily_df.copy()
+    d["macd_d"], d["sig_d"] = calc_macd(d["Close"])
+    d["macd_cross_up_d"] = (d["macd_d"] > d["sig_d"]) & (d["macd_d"].shift(1) <= d["sig_d"].shift(1))
+
+    w = pd.DataFrame({
+        "Open": d["Open"].resample("W-SUN").first(),
+        "High": d["High"].resample("W-SUN").max(),
+        "Low": d["Low"].resample("W-SUN").min(),
+        "Close": d["Close"].resample("W-SUN").last(),
+        "daily_buy_cross": d["macd_cross_up_d"].resample("W-SUN").max().fillna(0).astype(bool),
+    }).dropna(subset=["Close"])
+
+    w["macd_w"], w["sig_w"] = calc_macd(w["Close"])
+    w["rsi_w"] = calc_rsi(w["Close"], 14)
+    w["stoch_k"], w["stoch_d"] = calc_stochastic(w, 14, 3)
+
+    w["macd_bull_w"] = w["macd_w"] > w["sig_w"]
+    w["rsi_bull"] = (w["rsi_w"] > 40) & (w["rsi_w"] < 75)
+    w["stoch_bull"] = w["stoch_k"] > w["stoch_d"]
+
+    w["buy_signal"] = w["daily_buy_cross"] & w["macd_bull_w"] & w["rsi_bull"] & w["stoch_bull"]
+    return w
+
+
+def render_weekly_signal_chart(symbol: str, w_df: pd.DataFrame):
+    fig = make_subplots(
+        rows=3, cols=1, shared_xaxes=True,
+        row_heights=[0.55, 0.22, 0.23],
+        vertical_spacing=0.04,
+        subplot_titles=(f"{symbol} — الأسبوعي (إشارات BUY)", "MACD الأسبوعي (12, 26, 9)", "RSI (14) & Stochastic (14, 3, 3)"),
+    )
+
+    fig.add_trace(
+        go.Candlestick(
+            x=w_df.index, open=w_df["Open"], high=w_df["High"], low=w_df["Low"], close=w_df["Close"],
+            name="أسبوعي", increasing_line_color="#16a34a", decreasing_line_color="#dc2626"
+        ),
+        row=1, col=1
+    )
+
+    buys = w_df[w_df["buy_signal"]]
+    if not buys.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=buys.index, y=buys["Low"] * 0.97,
+                mode="markers+text", text=["BUY"] * len(buys), textposition="bottom center",
+                marker=dict(symbol="triangle-up", size=14, color="#15803d"),
+                name="BUY Signal"
+            ),
+            row=1, col=1
+        )
+
+    fig.add_trace(go.Scatter(x=w_df.index, y=w_df["macd_w"], name="MACD W", line=dict(color="#1d6fd6", width=2)), row=2, col=1)
+    fig.add_trace(go.Scatter(x=w_df.index, y=w_df["sig_w"], name="Signal W", line=dict(color="#f97316", width=1.5)), row=2, col=1)
+
+    fig.add_trace(go.Scatter(x=w_df.index, y=w_df["rsi_w"], name="RSI 14", line=dict(color="#7c3aed", width=1.8)), row=3, col=1)
+    fig.add_trace(go.Scatter(x=w_df.index, y=w_df["stoch_k"], name="%K", line=dict(color="#0ea5e9", width=1.5)), row=3, col=1)
+    fig.add_trace(go.Scatter(x=w_df.index, y=w_df["stoch_d"], name="%D", line=dict(color="#f59e0b", width=1.2, dash="dot")), row=3, col=1)
+
+    fig.update_layout(height=700, xaxis_rangeslider_visible=False, template="plotly_white", legend=dict(orientation="h"))
+    st.plotly_chart(fig, use_container_width=True)
+
+
 def format_turnover(val):
     if val >= 1e9:
         return f"{val/1e9:.2f} مليار"
@@ -177,8 +310,9 @@ with btn_h:
         st.cache_data.clear()
         st.rerun()
 
-# ───────── تبديل العرض: الشارت / محرك الاختيار ─────────
-mode = st.radio("العرض", ["الشارت", "محرك الاختيار"], horizontal=True, label_visibility="collapsed")
+# ───────── تبديل العرض: الشارت / إشارات MACD (يومي/أسبوعي) / محرك الاختيار ─────────
+mode = st.radio("العرض", ["الشارت", "إشارات MACD (يومي/أسبوعي)", "محرك الاختيار"], horizontal=True, label_visibility="collapsed")
+
 if mode == "محرك الاختيار":
     if render_engine_tab is None:
         st.error(f"تعذر تحميل المحرك: {ENGINE_ERR!r}")
@@ -188,6 +322,32 @@ if mode == "محرك الاختيار":
             render_engine_tab()
         except Exception as e:
             st.error(f"خطأ أثناء تشغيل المحرك: {e!r}")
+    st.stop()
+
+if mode == "إشارات MACD (يومي/أسبوعي)":
+    sym_choice = st.selectbox(
+        "اختر السهم",
+        options=df_egx["symbol"].tolist() if not df_egx.empty else ["COMI"],
+        index=(df_egx["symbol"].tolist().index(st.session_state["selected_symbol"])
+               if not df_egx.empty and st.session_state["selected_symbol"] in df_egx["symbol"].tolist() else 0),
+    )
+    daily_df = fetch_daily_history(sym_choice)
+    if daily_df.empty:
+        st.warning("تعذر جلب البيانات التاريخية اليومية لهذا السهم حالياً.")
+        st.stop()
+
+    w_signals = build_weekly_macd_signals(daily_df)
+    render_weekly_signal_chart(sym_choice, w_signals)
+
+    buy_rows = w_signals[w_signals["buy_signal"]].tail(15)
+    st.subheader("آخر إشارات BUY الأسبوعية")
+    if buy_rows.empty:
+        st.info("لا توجد إشارات BUY محققة لهذه الشروط في الفترة المتاحة.")
+    else:
+        st.dataframe(
+            buy_rows[["Close", "macd_w", "sig_w", "rsi_w", "stoch_k", "stoch_d"]].round(2),
+            use_container_width=True,
+        )
     st.stop()
 
 if df_egx.empty:
@@ -220,7 +380,7 @@ with right_list_col:
         ]
 
     asc = st.session_state["sort_col"] == "symbol"
-    view_df = view_df.sort_values(st.session_state["sort_col"], ascending=asc)
+    view_df = view_df.sort_values(st_col := st.session_state["sort_col"], ascending=asc)
     st.caption(f"عرض {len(view_df)} من {total_stocks} سهم")
 
     with st.container(height=640, border=False):
