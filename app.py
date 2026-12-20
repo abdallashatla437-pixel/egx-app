@@ -173,8 +173,8 @@ def calc_stochastic(df: pd.DataFrame, k_period=14, d_period=3):
 
 def build_weekly_macd_signals(daily_df: pd.DataFrame) -> pd.DataFrame:
     """
-    MACD Buy Signal على اليومي + تأكيد أسبوعي + RSI & Stochastic في أوضاع شراء
-    وتنفيذ/رسم الإشارة على الفريم الأسبوعي.
+    MACD by Signal على اليومي (D) وتأكيد/تنفيذ على الأسبوعي (W)
+    مع RSI (14) و Stochastic (14, 3, 3) في أوضاع شراء.
     """
     d = daily_df.copy()
     d["macd_d"], d["sig_d"] = calc_macd(d["Close"])
@@ -196,26 +196,148 @@ def build_weekly_macd_signals(daily_df: pd.DataFrame) -> pd.DataFrame:
     w["rsi_bull"] = (w["rsi_w"] > 40) & (w["rsi_w"] < 75)
     w["stoch_bull"] = w["stoch_k"] > w["stoch_d"]
 
-    w["buy_signal"] = w["daily_buy_cross"] & w["macd_bull_w"] & w["rsi_bull"] & w["stoch_bull"]
-    w["BUY_PRICE"] = np.where(w["buy_signal"], w["Close"], np.nan)
+    w["sig_D"] = w["daily_buy_cross"] & w["rsi_bull"] & w["stoch_bull"]
+    w["sig_W"] = w["sig_D"] & w["macd_bull_w"]
     return w
 
 
-def render_weekly_signal_chart(symbol: str, w_df: pd.DataFrame):
-    st.subheader(f"{symbol} — الإغلاق الأسبوعي وإشارات BUY")
-    price_chart = pd.DataFrame({
-        "Close": w_df["Close"],
-        "BUY_Signal": w_df["BUY_PRICE"],
-    })
-    st.line_chart(price_chart, height=340, width="stretch")
+def render_chart_with_inline_dw_markers(symbol: str, w_df: pd.DataFrame):
+    """رسم الشارت مباشرة مع إشارات D (وتحتها D) و W (وتحتها W) على الشارت، وتحته RSI و Stochastic."""
+    tail = w_df.tail(140).copy()
+    labels = [dt.strftime("%Y-%m-%d") for dt in tail.index]
+    opens = tail["Open"].round(4).tolist()
+    highs = tail["High"].round(4).tolist()
+    lows = tail["Low"].round(4).tolist()
+    closes = tail["Close"].round(4).tolist()
+    sig_d = tail["sig_D"].astype(bool).tolist()
+    sig_w = tail["sig_W"].astype(bool).tolist()
 
+    payload = json.dumps({
+        "symbol": symbol,
+        "labels": labels,
+        "open": opens,
+        "high": highs,
+        "low": lows,
+        "close": closes,
+        "sig_d": sig_d,
+        "sig_w": sig_w,
+    })
+
+    html = textwrap.dedent(
+        """
+        <div style="background:#ffffff;border:1px solid #dbe2ea;border-radius:12px;padding:8px;">
+          <canvas id="macd_dw_canvas" style="width:100%;height:430px;display:block;"></canvas>
+        </div>
+        <script>
+        (function() {
+          const data = __PAYLOAD__;
+          const canvas = document.getElementById("macd_dw_canvas");
+          const ctx = canvas.getContext("2d");
+          const dpr = window.devicePixelRatio || 1;
+          const rect = canvas.getBoundingClientRect();
+          canvas.width = Math.max(600, rect.width) * dpr;
+          canvas.height = 430 * dpr;
+          ctx.scale(dpr, dpr);
+
+          const W = canvas.width / dpr;
+          const H = canvas.height / dpr;
+          const padL = 14, padR = 64, padT = 26, padB = 34;
+          const plotW = W - padL - padR;
+          const plotH = H - padT - padB;
+
+          const n = data.close.length;
+          if (!n) return;
+          const minV = Math.min(...data.low);
+          const maxV = Math.max(...data.high);
+          const span = (maxV - minV) || 1;
+
+          const yOf = (v) => padT + (1 - (v - minV) / span) * plotH;
+          const step = plotW / n;
+          const candleW = Math.max(2, Math.min(10, step * 0.62));
+
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, W, H);
+
+          // خطوط سعر أفقية
+          ctx.strokeStyle = "#e2e8f0";
+          ctx.lineWidth = 1;
+          ctx.font = "11px sans-serif";
+          ctx.fillStyle = "#475569";
+          for (let i = 0; i <= 4; i++) {
+            const val = minV + (span * i) / 4;
+            const y = yOf(val);
+            ctx.beginPath();
+            ctx.moveTo(padL, y);
+            ctx.lineTo(W - padR, y);
+            ctx.stroke();
+            ctx.fillText(val.toFixed(2), W - padR + 6, y + 4);
+          }
+
+          // الشموع وإشارات D / W مباشرة على الشارت
+          for (let i = 0; i < n; i++) {
+            const x = padL + i * step + step / 2;
+            const o = data.open[i], h = data.high[i], l = data.low[i], c = data.close[i];
+            const isUp = c >= o;
+            const col = isUp ? "#16a34a" : "#dc2626";
+
+            ctx.strokeStyle = col;
+            ctx.beginPath();
+            ctx.moveTo(x, yOf(h));
+            ctx.lineTo(x, yOf(l));
+            ctx.stroke();
+
+            const yOpen = yOf(o), yClose = yOf(c);
+            const top = Math.min(yOpen, yClose);
+            const bodyH = Math.max(2, Math.abs(yClose - yOpen));
+            ctx.fillStyle = col;
+            ctx.fillRect(x - candleW / 2, top, candleW, bodyH);
+
+            const baseMarkerY = yOf(l) + 14;
+            if (data.sig_w[i]) {
+              ctx.fillStyle = "#0f766e";
+              ctx.font = "bold 12px sans-serif";
+              ctx.textAlign = "center";
+              ctx.fillText("W", x, baseMarkerY);
+              ctx.fillText("W", x, baseMarkerY + 13);
+            } else if (data.sig_d[i]) {
+              ctx.fillStyle = "#1d6fd6";
+              ctx.font = "bold 12px sans-serif";
+              ctx.textAlign = "center";
+              ctx.fillText("D", x, baseMarkerY);
+              ctx.fillText("D", x, baseMarkerY + 13);
+            }
+          }
+
+          // تواريخ سفلية مختصرة
+          ctx.fillStyle = "#64748b";
+          ctx.font = "11px sans-serif";
+          ctx.textAlign = "center";
+          const every = Math.max(1, Math.floor(n / 7));
+          for (let i = 0; i < n; i += every) {
+            const x = padL + i * step + step / 2;
+            ctx.fillText(data.labels[i].slice(0, 7), x, H - 8);
+          }
+
+          // عنوان داخل الشارت
+          ctx.fillStyle = "#0f2942";
+          ctx.font = "bold 13px sans-serif";
+          ctx.textAlign = "right";
+          ctx.fillText(data.symbol + " — MACD by Signal (D / W)", W - padR - 6, 16);
+        })();
+        </script>
+        """
+    ).replace("__PAYLOAD__", payload)
+
+    components.html(html, height=452, scrolling=False)
+
+    # RSI و Stochastic تحت الشارت مباشرة كما هما
     c1, c2 = st.columns(2)
     with c1:
-        st.caption("MACD الأسبوعي (12, 26, 9)")
-        st.line_chart(w_df[["macd_w", "sig_w"]], height=220, width="stretch")
+        st.caption("RSI (14)")
+        st.line_chart(tail[["rsi_w"]], height=200, width="stretch")
     with c2:
-        st.caption("RSI (14) & Stochastic (14, 3, 3)")
-        st.line_chart(w_df[["rsi_w", "stoch_k", "stoch_d"]], height=220, width="stretch")
+        st.caption("Stochastic (14, 3, 3)")
+        st.line_chart(tail[["stoch_k", "stoch_d"]], height=200, width="stretch")
 
 
 def format_turnover(val):
@@ -314,17 +436,7 @@ if mode == "إشارات MACD (يومي/أسبوعي)":
         st.stop()
 
     w_signals = build_weekly_macd_signals(daily_df)
-    render_weekly_signal_chart(sym_choice, w_signals)
-
-    buy_rows = w_signals[w_signals["buy_signal"]].tail(15)
-    st.subheader("آخر إشارات BUY الأسبوعية")
-    if buy_rows.empty:
-        st.info("لا توجد إشارات BUY محققة لهذه الشروط في الفترة المتاحة.")
-    else:
-        st.dataframe(
-            buy_rows[["Close", "macd_w", "sig_w", "rsi_w", "stoch_k", "stoch_d"]].round(2),
-            width="stretch",
-        )
+    render_chart_with_inline_dw_markers(sym_choice, w_signals)
     st.stop()
 
 if df_egx.empty:
