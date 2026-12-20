@@ -1,47 +1,282 @@
-"""egx_tab.py - تبويب محرك الاختيار داخل تطبيق Streamlit بتاعك."""
+from datetime import datetime
 import json
-from dataclasses import replace
-from pathlib import Path
-
+import textwrap
+import pandas as pd
+import requests
 import streamlit as st
+import streamlit.components.v1 as components
 
-from egx_engine import Config, build_panel, daily_picks, load_data
+# محرك الاختيار (import آمن: لو الملف ناقص التطبيق يفضل شغال ويعرض الخطأ)
+try:
+    from egx_tab import render_engine_tab
+    ENGINE_ERR = None
+except Exception as _e:
+    render_engine_tab = None
+    ENGINE_ERR = _e
 
-DATA_PATH = "data"            # فولدر الداتا التاريخية (CSV لكل سهم) أو ملف واحد
-PARAMS_FILE = "best_params.json"
+st.set_page_config(
+    page_title="منصة البورصة المصرية | TradingView",
+    page_icon="📈",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
+html, body, [class*="css"] { font-family: 'Cairo', sans-serif; direction: rtl; }
+.stApp { background-color: #f3f5f8 !important; color: #0f172a !important; }
+.block-container { padding-top: 2.8rem !important; padding-bottom: 1rem; max-width: 100%; padding-left: 1rem; padding-right: 1rem; }
+#MainMenu, header, footer, [data-testid="stToolbar"], [data-testid="stDecoration"], [data-testid="stStatusWidget"] {
+    display: none !important;
+    visibility: hidden !important;
+}
+.top-bar { background: #0f2942; color: #ffffff; border-radius: 12px; padding: 10px 18px; margin-bottom: 10px;
+           display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.badge { background: #1d6fd6; color: #fff; font-weight: 800; padding: 4px 10px; border-radius: 6px; font-size: 0.9rem; }
+.card { background: #ffffff; border: 1px solid #dbe2ea; border-radius: 12px; padding: 10px; }
+.stButton > button { border-radius: 8px !important; font-weight: 700 !important; font-size: 0.78rem !important;
+                     padding: 4px 8px !important; text-align: right !important; }
+.stButton > button[kind="primary"] { background-color: #0f2942 !important; color: #ffffff !important; border: 1.5px solid #1d6fd6 !important; }
+.stButton > button[kind="secondary"] { background-color: #f8fafc !important; color: #0f172a !important; border: 1px solid #cbd5e1 !important; }
+.stButton > button[kind="secondary"]:hover { background-color: #e2e8f0 !important; }
+.stock-meta { font-size: 0.72rem; color: #475569; margin: -6px 4px 8px; display: flex; justify-content: space-between; }
+.stTextInput input { background-color: #ffffff !important; color: #0f172a !important; border: 1.5px solid #1d6fd6 !important; border-radius: 8px !important; }
+</style>
+"""
+st.markdown(CSS, unsafe_allow_html=True)
+
+if not st.session_state.get("authenticated", False):
+    _, col, _ = st.columns([1, 1.2, 1])
+    with col:
+        st.markdown('<div class="card" style="margin-top:80px;text-align:center;"><h3>🔐 تسجيل الدخول — منصة EGX</h3></div>', unsafe_allow_html=True)
+        with st.form("login_form"):
+            u = st.text_input("اسم المستخدم")
+            p = st.text_input("كلمة المرور", type="password")
+            if st.form_submit_button("دخول", width="stretch", type="primary"):
+                try:
+                    if u == st.secrets["auth"]["username"] and p == st.secrets["auth"]["password"]:
+                        st.session_state["authenticated"] = True
+                        st.rerun()
+                    else:
+                        st.error("بيانات الدخول غير صحيحة")
+                except Exception:
+                    st.error("أضف [auth] في Streamlit Secrets.")
+    st.stop()
 
 
-@st.cache_data(ttl=3600, show_spinner="بحسب المؤشرات لكل الأسهم...")
-def _panel(min_turnover: float):
-    cfg = replace(Config(), min_avg_turnover=min_turnover)
-    panel, _ = build_panel(load_data(DATA_PATH), cfg)
-    return panel
+@st.cache_data(ttl=900)
+def fetch_egx_scanner():
+    """جلب أسهم البورصة المصرية مباشرة من TradingView Scanner API."""
+    url = "https://scanner.tradingview.com/egypt/scan"
+    payload = {
+        "columns": ["name", "description", "close", "open", "change", "volume", "Value.Traded"],
+        "sort": {"sortBy": "Value.Traded", "sortOrder": "desc"},
+        "range": [0, 350],
+    }
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Content-Type": "application/json",
+    }
+    try:
+        resp = requests.post(url, json=payload, headers=headers, timeout=20)
+        resp.raise_for_status()
+        data = resp.json().get("data", [])
+        rows = []
+        for item in data:
+            d = item.get("d", [])
+            if len(d) < 7:
+                continue
+            ticker_raw = item.get("s", "")
+            symbol = d[0] or (ticker_raw.split(":")[-1] if ":" in ticker_raw else ticker_raw)
+            rows.append({
+                "tv_symbol": ticker_raw or f"EGX:{symbol}",
+                "symbol": str(symbol),
+                "company": str(d[1] or symbol),
+                "price": float(d[2] or 0.0),
+                "open_price": float(d[3] or 0.0),
+                "chg_pct": float(d[4] or 0.0),
+                "volume": float(d[5] or 0.0),
+                "turnover": float(d[6] or 0.0),
+            })
+        df = pd.DataFrame(rows)
+        if df.empty:
+            return df
+        return df.sort_values("turnover", ascending=False).reset_index(drop=True)
+    except Exception as e:
+        st.error(f"تعذر جلب القائمة من TradingView Scanner: {e}")
+        return pd.DataFrame()
 
 
-def render_engine_tab():
-    st.subheader("🎯 محرك اختيار الأسهم (4 عائلات)")
-    c1, c2, c3, c4 = st.columns(4)
-    min_to = c1.number_input("أقل متوسط سيولة يومية (جنيه)", value=2_000_000, step=500_000)
-    thr = c2.slider("حد نجاح العائلة", 40, 90, 60)
-    k = c3.slider("عدد العائلات الناجحة المطلوب", 1, 4, 3)
-    top_n = c4.slider("أقصى عدد أسهم", 3, 30, 10)
+def format_turnover(val):
+    if val >= 1e9:
+        return f"{val/1e9:.2f} مليار"
+    if val >= 1e6:
+        return f"{val/1e6:.2f} م"
+    if val >= 1e3:
+        return f"{val/1e3:.0f} ألف"
+    return f"{val:.0f}"
 
-    panel = _panel(float(min_to))
-    cfg = replace(Config(), min_avg_turnover=float(min_to))
-    params = None
-    if Path(PARAMS_FILE).exists() and st.toggle("استخدم أحسن إعدادات من الـ Backtest", value=False):
-        params = json.load(open(PARAMS_FILE))
+
+def render_tradingview_chart(tv_symbol, interval="D", height=720):
+    sym_js = json.dumps(tv_symbol)
+    int_js = json.dumps(interval)
+    tpl = textwrap.dedent("""
+        <div class="tradingview-widget-container" style="height:__H__px;width:100%;">
+          <div id="tv_chart_container" style="height:__H__px;width:100%;"></div>
+          <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+          <script type="text/javascript">
+          new TradingView.widget({
+            "autosize": true,
+            "symbol": __SYM__,
+            "interval": __INT__,
+            "timezone": "Africa/Cairo",
+            "theme": "light",
+            "style": "1",
+            "locale": "ar_AE",
+            "enable_publishing": false,
+            "withdateranges": true,
+            "hide_side_toolbar": false,
+            "allow_symbol_change": true,
+            "save_image": true,
+            "studies": ["MASimple@tv-basicstudies", "RSI@tv-basicstudies", "MACD@tv-basicstudies"],
+            "show_popup_button": true,
+            "popup_width": "1200",
+            "popup_height": "750",
+            "container_id": "tv_chart_container"
+          });
+          </script>
+        </div>
+    """)
+    html = tpl.replace("__H__", str(height)).replace("__SYM__", sym_js).replace("__INT__", int_js)
+    components.html(html, height=height + 10, scrolling=False)
+
+
+st.session_state.setdefault("selected_tv_symbol", "EGX:COMI")
+st.session_state.setdefault("selected_symbol", "COMI")
+st.session_state.setdefault("tv_interval", "D")
+st.session_state.setdefault("sort_col", "turnover")
+
+df_egx = fetch_egx_scanner()
+total_stocks = len(df_egx)
+
+top_h, btn_h = st.columns([6, 1])
+with top_h:
+    st.markdown(
+        f'<div class="top-bar">'
+        f'<div style="display:flex;align-items:center;gap:10px;">'
+        f'<span class="badge">EGX</span>'
+        f'<div><b>منصة البورصة المصرية — TradingView</b>'
+        f'<div style="font-size:0.75rem;color:#cbd5e1;">إجمالي الأسهم: {total_stocks} سهم | مصدر القائمة: TradingView Scanner (تأخير 15 دقيقة)</div></div></div>'
+        f'<div style="font-size:0.8rem;color:#e2e8f0;">آخر تحديث: {datetime.now().strftime("%I:%M %p")}</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+with btn_h:
+    if st.button("↻ تحديث البيانات", width="stretch", type="primary"):
+        st.cache_data.clear()
+        st.rerun()
+
+# ───────── تبديل العرض: الشارت / محرك الاختيار ─────────
+mode = st.radio("العرض", ["الشارت", "محرك الاختيار"], horizontal=True, label_visibility="collapsed")
+if mode == "محرك الاختيار":
+    if render_engine_tab is None:
+        st.error(f"تعذر تحميل المحرك: {ENGINE_ERR!r}")
+        st.info("تأكد إن egx_engine.py و egx_tab.py مرفوعين على GitHub جنب app.py، وإن فولدر data/ موجود.")
     else:
-        params = dict(fams=["structure", "momentum", "volume", "timing"], k=k, thr=thr,
-                      weights={f: 1.0 for f in ["structure", "momentum", "volume", "timing"]},
-                      top_n=top_n, require_candle=st.checkbox("الشمعة شرط دخول", value=False))
+        try:
+            render_engine_tab()
+        except Exception as e:
+            st.error(f"خطأ أثناء تشغيل المحرك: {e!r}")
+    st.stop()
 
-    picks = daily_picks(panel, cfg, params)
-    if picks.empty:
-        st.info("مفيش أسهم عدّت الشروط في آخر يوم تداول.")
-        return
-    picks = picks.rename(columns={
-        "symbol": "السهم", "close": "الإغلاق", "combined": "الدرجة المجمعة", "n_pass": "عدد العائلات الناجحة",
-        "s_structure": "البنية", "s_momentum": "الزخم", "s_volume": "الحجم", "s_timing": "التوقيت",
-        "candle_ok": "شمعة تأكيد", "turnover": "متوسط السيولة"})
-    st.dataframe(picks.round(1), width="stretch", hide_index=True)
+if df_egx.empty:
+    st.warning("مفيش بيانات راجعة حالياً. جرّب زر التحديث أو تأكد من اتصال السيرفر بـ scanner.tradingview.com.")
+    st.stop()
+
+right_list_col, left_chart_col = st.columns([1.25, 3.75], gap="small")
+
+with right_list_col:
+    st.markdown('<div class="card">', unsafe_allow_html=True)
+    search_q = st.text_input("ابحث", placeholder="ابحث باسم أو رمز السهم...", label_visibility="collapsed")
+
+    s1, s2, s3 = st.columns(3)
+    if s1.button("السيولة", width="stretch", type="primary" if st.session_state["sort_col"] == "turnover" else "secondary"):
+        st.session_state["sort_col"] = "turnover"
+        st.rerun()
+    if s2.button("التغيير", width="stretch", type="primary" if st.session_state["sort_col"] == "chg_pct" else "secondary"):
+        st.session_state["sort_col"] = "chg_pct"
+        st.rerun()
+    if s3.button("أبجدي", width="stretch", type="primary" if st.session_state["sort_col"] == "symbol" else "secondary"):
+        st.session_state["sort_col"] = "symbol"
+        st.rerun()
+
+    view_df = df_egx.copy()
+    if search_q.strip():
+        ql = search_q.strip().lower()
+        view_df = view_df[
+            view_df["symbol"].str.lower().str.contains(ql, regex=False)
+            | view_df["company"].str.lower().str.contains(ql, regex=False)
+        ]
+
+    asc = st.session_state["sort_col"] == "symbol"
+    view_df = view_df.sort_values(st.session_state["sort_col"], ascending=asc)
+    st.caption(f"عرض {len(view_df)} من {total_stocks} سهم")
+
+    with st.container(height=640, border=False):
+        for _, r in view_df.iterrows():
+            sym = r["symbol"]
+            tv_sym = r["tv_symbol"]
+            chg = r["chg_pct"]
+            sign = "+" if chg >= 0 else ""
+            is_sel = st.session_state["selected_tv_symbol"] == tv_sym
+
+            label = f"{'◀ ' if is_sel else ''}{sym}  |  {r['price']:.2f}  |  {sign}{chg:.2f}%"
+            if st.button(label, key=f"stk_{tv_sym}", width="stretch", type="primary" if is_sel else "secondary"):
+                st.session_state["selected_tv_symbol"] = tv_sym
+                st.session_state["selected_symbol"] = sym
+                st.rerun()
+
+            st.markdown(
+                f'<div class="stock-meta">'
+                f'<span style="max-width:52%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">{r["company"]}</span>'
+                f'<span>فتح: <b>{r["open_price"]:.2f}</b> | تداول: <b>{format_turnover(r["turnover"])}</b></span>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+    st.markdown('</div>', unsafe_allow_html=True)
+
+with left_chart_col:
+    tf_options = {
+        "15 دقيقة": "15",
+        "4 ساعات": "240",
+        "يومي": "D",
+        "أسبوعي": "W",
+        "شهري": "M",
+    }
+    tf_cols = st.columns([1, 1, 1, 1, 1, 3])
+    for i, (label, code) in enumerate(tf_options.items()):
+        with tf_cols[i]:
+            act = st.session_state["tv_interval"] == code
+            if st.button(label, key=f"tf_{code}", width="stretch", type="primary" if act else "secondary"):
+                st.session_state["tv_interval"] = code
+                st.rerun()
+
+    sel_tv = st.session_state["selected_tv_symbol"]
+    row_sel = df_egx[df_egx["tv_symbol"] == sel_tv]
+    with tf_cols[5]:
+        if not row_sel.empty:
+            rs = row_sel.iloc[0]
+            sign = "+" if rs["chg_pct"] >= 0 else ""
+            c_hex = "#15803d" if rs["chg_pct"] >= 0 else "#dc2626"
+            st.markdown(
+                f'<div style="text-align:left;padding:4px 8px;font-size:0.9rem;">'
+                f'<b>{rs["symbol"]}</b> — {rs["company"]} | '
+                f'سعر: <b>{rs["price"]:.2f}</b> | فتح: <b>{rs["open_price"]:.2f}</b> | '
+                f'<span style="color:{c_hex};font-weight:800;">{sign}{rs["chg_pct"]:.2f}%</span> | '
+                f'تداول: <b>{format_turnover(rs["turnover"])}</b>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+    render_tradingview_chart(sel_tv, interval=st.session_state["tv_interval"], height=710)
